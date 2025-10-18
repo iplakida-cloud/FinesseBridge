@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Προσομοίωση Λεβέ Τράπουλας</title>
+    <!-- Φόρτωση Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Προσαρμοσμένο CSS για εμφάνιση και κίνηση */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a1a2e; /* Σκούρο φόντο για arcade αίσθηση */
+            overflow: hidden; /* Αποφυγή scrollbars */
+        }
+
+        /* Στυλ Κάρτας */
+        .card {
+            width: 70px;
+            height: 100px;
+            border-radius: 6px;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.5);
+            position: absolute; /* Για να μπορούμε να τις τοποθετήσουμε ακριβώς */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            font-weight: bold;
+            cursor: pointer;
+            transition: transform 0.3s ease, z-index 0s;
+            z-index: 10;
+        }
+
+        /* Όψη κάρτας (ανοιχτή) */
+        .card-face-up {
+            background-color: white;
+            border: 1px solid #333;
+            color: #1a1a2e;
+        }
+        
+        /* Πίσω όψη κάρτας (κλειστή) - Βαθύ Πράσινο */
+        .card-face-down {
+            background-color: #004d40; /* Βαθύ πράσινο */
+            border: 1px solid #555;
+            /* Απλό σχέδιο πίσω όψης */
+            background-image: repeating-linear-gradient(45deg, #005a4c, #005a4c 5px, #004d40 5px, #004d40 10px);
+        }
+
+        /* Εφέ κίνησης προς το κέντρο */
+        .card.played {
+            z-index: 20; /* Πάνω από τις άλλες */
+        }
+
+        /* Player-specific play transformations */
+        .card[data-player="S"].played {
+            transform: translateY(-80px) !important;
+        }
+        .card[data-player="W"].played {
+            transform: translateX(80px) !important;
+        }
+        .card[data-player="N"].played {
+            transform: translateY(80px) !important;
+        }
+        .card[data-player="E"].played {
+            transform: translateX(-80px) !important;
+        }
+
+        /* Μηνύματα κέντρου */
+        #message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 20px 40px;
+            background-color: rgba(0, 0, 0, 0.8);
+            color: white;
+            border-radius: 8px;
+            font-size: 1.5rem;
+            opacity: 0;
+            transition: opacity 0.5s ease;
+            pointer-events: none;
+            text-align: center;
+        }
+        #message-box.visible {
+            opacity: 1;
+        }
+        
+    </style>
+</head>
+<body>
+
+    <div id="game-container" class="relative w-full h-screen flex items-center justify-center">
+        
+        <!-- Κείμενο Επάνω Αριστερά (Πρόκληση/Αποτέλεσμα) -->
+        <div id="hand-description" class="absolute top-4 left-4 text-white p-2 bg-black-800 rounded opacity-90 text-3xl font-bold whitespace-pre-line" style="min-width: 150px;">
+            Βρίσκεστε στο χέρι σας.
+            Μπορείτε να κάνετε δύο μπάζες στο χρώμα;
+        </div>
+
+        <!-- Κέντρο Τραπεζιού -->
+        <div id="table-center" class="relative w-64 h-64 bg-green-700 rounded-none shadow-inner flex items-center justify-center text-white text-lg border-4 border-green-500">
+            <span id="turn-indicator">Εκκίνηση...</span>
+        </div>
+
+        <!-- Ζώνες Παικτών -->
+        <div id="north" class="absolute top-4 w-full text-center text-white">Βορράς (Μορ)</div>
+        <div id="south" class="absolute bottom-4 w-full text-center text-white">Νότος (Εκτελεστής)</div>
+        <div id="west" class="absolute left-4 h-full flex items-center text-white -rotate-90">Δύση</div>
+        <div id="east" class="absolute right-4 h-full flex items-center text-white rotate-90">Ανατολή</div>
+
+        <!-- Κουμπί Νέο Παιχνίδι -->
+        <button onclick="initGame()" class="absolute top-8 right-8 bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded shadow-lg transition duration-150">
+            Νέο Παιχνίδι
+        </button>
+
+        <!-- Περιοχή Μηνυμάτων -->
+        <div id="message-box"></div>
+    </div>
+
+    <script>
+        // --- ΡΥΘΜΙΣΕΙΣ & ΒΑΣΙΚΕΣ ΜΕΤΑΒΛΗΤΕΣ ---
+        const players = ['S', 'W', 'N', 'E'];
+        const playerNames = { 'S': 'Νότος', 'W': 'Δύση', 'N': 'Βορράς', 'E': 'Ανατολή' };
+        const mor = 'N'; 
+        const declarer = 'S'; 
+        const totalTricks = 2;
+        // Ranks mapped to value (higher value wins, all suit 'S' / Spades)
+        const rankValues = { 'A': 14, 'K': 13, 'Q': 12, 'J': 11, '10': 10, '9': 9, '8': 8, '7': 7, '6': 6, '5': 5, '4': 4, '3': 3, '2': 2 };
+
+
+        // Βασικές Μεταβλητές Παιχνιδιού (θα επαναφέρονται στο initGame)
+        let currentTurnIndex; 
+        let playedCardsInTrick;
+        let trickCount;
+        let isTrickPlaying;
+        let hand;
+        let nsTricks;           // N/S pair total tricks won
+        let firstNorthCard;     // Rank of the first card played from North (Q or A)
+
+        const cardContainer = document.getElementById('game-container');
+        const turnIndicator = document.getElementById('turn-indicator');
+        const msgBox = document.getElementById('message-box');
+        const handDescElement = document.getElementById('hand-description');
+
+
+        // --- ΒΟΗΘΗΤΙΚΕΣ ΣΥΝΑΡΤΗΣΕΙΣ ---
+
+        /**
+         * Επιλέγει και αφαιρεί ένα τυχαίο στοιχείο από έναν πίνακα.
+         * @param {string[]} arr - Ο πίνακας με τα φύλλα.
+         * @returns {string | null} Το επιλεγμένο φύλλο, ή null.
+         */
+        function selectRandomAndRemove(arr) {
+            if (arr.length === 0) return null;
+            const randomIndex = Math.floor(Math.random() * arr.length);
+            const selectedRank = arr[randomIndex];
+            arr.splice(randomIndex, 1); // Αφαίρεση από τον πίνακα
+            return selectedRank;
+        }
+
+        /**
+         * Εμφανίζει ένα μήνυμα στην οθόνη.
+         * @param {string} message Το μήνυμα προς εμφάνιση.
+         * @param {number} duration Διάρκεια εμφάνισης σε ms (προαιρετικό).
+         */
+        function showMessage(message, duration = 1500) {
+            msgBox.textContent = message;
+            msgBox.classList.add('visible');
+            setTimeout(() => {
+                msgBox.classList.remove('visible');
+            }, duration);
+        }
+
+        /**
+         * Μετατρέπει τον κωδικό παίκτη σε όνομα.
+         * @param {string} playerKey Κωδικός παίκτη (S, W, N, E).
+         * @returns {string} Το όνομα του παίκτη.
+         */
+        function getPlayerName(playerKey) {
+            return playerNames[playerKey] || playerKey;
+        }
+
+        /**
+         * Ενημερώνει τον δείκτη σειράς παιχνιδιού.
+         */
+        function updateTurnIndicator() {
+            const currentPlayer = players[currentTurnIndex % 4];
+            if (currentPlayer === mor) {
+                // Ο mor παίζεται από τον declarer
+                turnIndicator.textContent = `Σειρά: Βορράς`;
+            } else {
+                turnIndicator.textContent = `Σειρά: ${getPlayerName(currentPlayer)}`;
+            }
+        }
+
+        /**
+         * Υπολογίζει την αρχική θέση της κάρτας.
+         * @param {string} player Κωδικός παίκτη.
+         * @param {number} index Δείκτης της κάρτας (0 ή 1).
+         * @returns {{x: number, y: number}} Συντεταγμένες X, Y.
+         */
+        function getInitialCardPosition(player, index) {
+            const containerRect = cardContainer.getBoundingClientRect();
+            const center = { x: containerRect.width / 2, y: containerRect.height / 2 };
+            const offset = index * 80 - 40; 
+            
+            // W is the reference for the left-top text width calculation
+            const west_start_x = center.x - 300; 
+
+            switch (player) {
+                case 'S': // Κάτω
+                    return { x: center.x + offset, y: center.y + 160 };
+                case 'N': // Πάνω
+                    return { x: center.x + offset, y: center.y - 160 - 100 }; // 100px είναι το ύψος της κάρτας
+                case 'W': // Αριστερά 
+                    return { x: west_start_x, y: center.y + offset };
+                case 'E': // Δεξιά 
+                    return { x: center.x + 230, y: center.y + offset };
+                default:
+                    return { x: 0, y: 0 };
+            }
+        }
+
+        /**
+         * Δημιουργεί το DOM element της κάρτας.
+         */
+        function createCards() {
+            document.querySelectorAll('.card').forEach(card => card.remove());
+
+            Object.keys(hand).forEach(player => {
+                hand[player].forEach((cardData, index) => {
+                    // Η συνθήκη για ανοιχτή κάρτα είναι ο Εκτελεστής (S) και ο Mor (N)
+                    const isFaceUp = (player === declarer || player === mor);
+                    const card = document.createElement('div');
+                    card.classList.add('card', isFaceUp ? 'card-face-up' : 'card-face-down');
+                    card.setAttribute('data-player', player);
+                    card.setAttribute('data-card-index', index);
+                    card.id = `card-${player}-${index}`;
+                    
+                    // Αποθήκευση δεδομένων φύλλου σε data attributes
+                    card.setAttribute('data-rank', cardData.rank || '');
+                    card.setAttribute('data-suit', cardData.suit || '');
+
+
+                    if (isFaceUp) {
+                        // Εμφάνιση περιεχομένου για ανοιχτά φύλλα (Όλα Σπαθιά)
+                        const suitSymbol = '♠'; // All cards are Spades
+                        const suitColor = 'text-gray-900';
+                        card.innerHTML = `<span class="${suitColor}">${cardData.rank} ${suitSymbol}</span>`;
+                    }
+
+                    // Αρχική τοποθέτηση
+                    const pos = getInitialCardPosition(player, index);
+                    card.style.left = `${pos.x}px`;
+                    card.style.top = `${pos.y}px`;
+
+                    // Μόνο τα φύλλα του Νότου (S) και του Βορρά (N) είναι κλικαριστά.
+                    if (player === 'S' || player === 'N') {
+                        card.addEventListener('click', handleCardClick);
+                    } else {
+                        // Απενεργοποίηση δείκτη κλικ για W/E
+                        card.style.cursor = 'default';
+                    }
+
+                    cardContainer.appendChild(card);
+                });
+            });
+             
+            // Ρύθμιση πλάτους για το κείμενο-πρόκληση
+            // Η Δύση είναι τοποθετημένη στο center.x - 300. Η κάρτα έχει πλάτος 70px.
+            const containerRect = cardContainer.getBoundingClientRect();
+            const center = { x: containerRect.width / 2, y: containerRect.height / 2 };
+            const west_start_x = center.x - 300;
+            const card_width = 70;
+            const rightBoundaryX = west_start_x + card_width;
+            
+            // Το #hand-description ξεκινάει 4px από αριστερά και έχει 8px padding
+            const leftBoundaryX = 4 + 8; // approx 16px total offset
+            
+            // Πλάτος = Δεξί Όριο - Αριστερό Όριο
+            handDescElement.style.width = `${Math.max(150, rightBoundaryX - leftBoundaryX)}px`;
+        }
+        
+        /**
+         * Καθορίζει τον νικητή της τρέχουσας λεβέ.
+         * @returns {string} Ο κωδικός του παίκτη που κερδίζει τη λεβέ.
+         */
+        function determineTrickWinner() {
+            if (playedCardsInTrick.length !== 4) return null;
+
+            let winningCard = null;
+            let winningRankValue = -1;
+            let winningPlayer = '';
+
+            for (const card of playedCardsInTrick) {
+                const rank = card.getAttribute('data-rank');
+                const player = card.getAttribute('data-player');
+                const value = rankValues[rank];
+
+                if (value > winningRankValue) {
+                    winningRankValue = value;
+                    winningCard = card;
+                    winningPlayer = player;
+                }
+            }
+
+            return winningPlayer;
+        }
+
+        /**
+         * Διαχειρίζεται την αυτόματη κίνηση για Δύση και Ανατολή.
+         * @param {string} player Ο κωδικός παίκτη ('W' ή 'E').
+         */
+        function automaticPlay(player) {
+            // 1. Βρες τα διαθέσιμα, μη παιγμένα φύλλα του παίκτη
+            const availableCards = Array.from(document.querySelectorAll(`.card[data-player="${player}"]:not(.played)`));
+
+            if (availableCards.length === 0) {
+                console.error(`Δεν έμειναν φύλλα για τον ${player}`);
+                return;
+            }
+
+            let cardToPlay;
+
+            // ΛΟΓΙΚΗ ΠΑΙΚΤΗ (W) - ΠΑΝΤΑ ΠΑΙΖΕΙ ΤΟ ΧΑΜΗΛΟ ΦΥΛΛΟ ΠΡΩΤΟ (index 1)
+            if (player === 'W') {
+                
+                // Ψάχνει το φύλλο με index 1 (το χαμηλό φύλλο)
+                const lowCard = availableCards.find(card => card.getAttribute('data-card-index') === '1');
+                
+                if (lowCard) {
+                    // Αν υπάρχει το χαμηλό φύλλο (index 1), το παίζει πρώτο.
+                    cardToPlay = lowCard;
+                } else {
+                    // Αν δεν υπάρχει, τότε παίζει τον Ρήγα (index 0).
+                    cardToPlay = availableCards.find(card => card.getAttribute('data-card-index') === '0');
+                    if (!cardToPlay) {
+                         // Fallback - δεν θα έπρεπε να συμβεί
+                         cardToPlay = availableCards[0];
+                    }
+                }
+
+            } else {
+                // 2. Επιλογή τυχαίου φύλλου για Ανατολή (ή οποιονδήποτε άλλο)
+                cardToPlay = availableCards[Math.floor(Math.random() * availableCards.length)];
+            }
+
+
+            // Καθυστέρηση για ρεαλισμό (0.5 δευτερόλεπτα)
+            setTimeout(() => {
+                // --- Προσομοίωση παιξίματος φύλλου ---
+
+                // Άνοιγμα του φύλλου (Flip) - Είναι πάντα κλειστό για W/E
+                cardToPlay.classList.remove('card-face-down');
+                cardToPlay.classList.add('card-face-up');
+                
+                // Αποκάλυψη περιεχομένου
+                const rank = cardToPlay.getAttribute('data-rank');
+                const suitSymbol = '♠'; 
+                const suitColor = 'text-gray-900';
+                cardToPlay.innerHTML = `<span class="${suitColor}">${rank} ${suitSymbol}</span>`;
+                
+                // Εμφάνιση μηνύματος παιξίματος
+                showMessage(`Ο ${getPlayerName(player)} παίζει το φύλλο: ${rank}${suitSymbol}.`);
+
+                // Παίξιμο Κάρτας
+                cardToPlay.classList.add('played');
+                cardToPlay.style.cursor = 'default';
+                
+                // Προσθήκη στα παιγμένα φύλλα (μετά την αποκάλυψη)
+                playedCardsInTrick.push(cardToPlay);
+                
+                // Πρόοδος Σειράς
+                currentTurnIndex++;
+                updateTurnIndicator();
+
+                // 3. Έλεγχος Λεβέ ή Συνέχιση Αυτόματης Παραλαβής
+                if (playedCardsInTrick.length === 4) {
+                    isTrickPlaying = false;
+                    trickCount++;
+                    // Το endTrick θα διαχειριστεί την εμφάνιση μηνύματος
+                    setTimeout(endTrick, 500); 
+                } else {
+                    // Ελέγχουμε αν ο ΕΠΟΜΕΝΟΣ παίκτης πρέπει να παίξει αυτόματα
+                    const nextPlayerKey = players[currentTurnIndex % 4];
+                    if (nextPlayerKey === 'W' || nextPlayerKey === 'E') {
+                        turnIndicator.textContent = `Σειρά: ${getPlayerName(nextPlayerKey)} (Αυτόματη κίνηση)`;
+                        setTimeout(() => automaticPlay(nextPlayerKey), 500);
+                    }
+                }
+            }, 500); 
+        }
+
+
+        /**
+         * Λογική κλικ στην κάρτα.
+         * @param {Event} event Το event του κλικ.
+         */
+        function handleCardClick(event) {
+            if (!isTrickPlaying) return;
+
+            const card = event.currentTarget;
+            const cardPlayer = card.getAttribute('data-player'); // 'S' ή 'N'
+            const currentPlayerKey = players[currentTurnIndex % 4]; // Ο παίκτης που έχει σειρά
+
+            // 1. Έλεγχος αν η κάρτα έχει ήδη παιχτεί
+            if (card.classList.contains('played')) {
+                showMessage('Αυτό το φύλλο έχει ήδη παιχτεί σε αυτή τη λεβέ.');
+                return;
+            }
+            
+            // 2. Έλεγχος Σειράς (Playability Check)
+            let isPlayable = false;
+
+            // Case 1: S's turn, clicks S card
+            if (currentPlayerKey === declarer && cardPlayer === declarer) {
+                isPlayable = true;
+            } 
+            // Case 2: N's turn, S clicks N card (S plays N as Mor)
+            else if (currentPlayerKey === mor && cardPlayer === mor) {
+                 isPlayable = true;
+            }
+
+            if (!isPlayable) {
+                showMessage(`Παίζει ο ${getPlayerName(currentPlayerKey)}.`);
+                return;
+            }
+
+            // --- Play the Card (S or N) ---
+            
+            card.classList.add('played');
+            card.style.cursor = 'default';
+
+            const rank = card.getAttribute('data-rank');
+            
+            // ΚΑΤΑΓΡΑΦΗ: Αν είναι η πρώτη κίνηση του Mor (Λεβέ 1), καταγράφουμε το φύλλο (Q ή A).
+            if (cardPlayer === mor && playedCardsInTrick.length === 0) {
+                firstNorthCard = rank;
+                
+                // ΛΟΓΙΚΗ: Αν είναι η Ντάμα, καθαρίζουμε αμέσως το αρχικό κείμενο (εξαφανίζεται)
+                if (rank === 'Q') {
+                    handDescElement.textContent = ''; 
+                }
+            }
+
+            playedCardsInTrick.push(card);
+            
+            const suitSymbol = '♠';
+            showMessage(`Ο ${getPlayerName(cardPlayer)} παίζει το φύλλο: ${rank}${suitSymbol}.`);
+
+            // 3. Πρόοδος Σειράς
+            currentTurnIndex++;
+            updateTurnIndicator();
+
+            // 4. Έλεγχος Αυτόματης Παραλαβής
+            const nextPlayerKey = players[currentTurnIndex % 4];
+
+            if (playedCardsInTrick.length === 4) {
+                // Τέλος Λεβέ (S/N έπαιξε το 4ο φύλλο)
+                isTrickPlaying = false;
+                trickCount++;
+                // Το endTrick θα διαχειριστεί την εμφάνιση μηνύματος
+                setTimeout(endTrick, 500); 
+            } else if (nextPlayerKey === 'W' || nextPlayerKey === 'E') {
+                // Η επόμενη κίνηση είναι αυτόματη (Δύση ή Ανατολή)
+                turnIndicator.textContent = `Σειρά: ${getPlayerName(nextPlayerKey)} `;
+                setTimeout(() => automaticPlay(nextPlayerKey), 500); 
+            }
+            // Αν ο nextPlayerKey είναι S ή N, τότε περιμένουμε για ανθρώπινο κλικ.
+        }
+
+        /**
+         * Κλείνει την τρέχουσα λεβέ (τρικ) και ξεκινά την επόμενη, ή τελειώνει το χέρι.
+         */
+        function endTrick() {
+            // 1. ΥΠΟΛΟΓΙΣΜΟΣ ΝΙΚΗΤΗ ΛΕΒΕ
+            const winner = determineTrickWinner();
+            const isNSTrick = (winner === 'S' || winner === 'N');
+            let winnerMessage = isNSTrick 
+                ? `Ο Νότος/Βορράς κερδίζει τη λεβέ ${trickCount}!` 
+                : `Η Δύση/Ανατολή κερδίζει τη λεβέ ${trickCount}!`;
+
+
+            // 2. ΕΛΕΓΧΟΣ ΑΠΟΤΕΛΕΣΜΑΤΟΣ 1ης ΛΕΒΕ (Ειδικά Μηνύματα Εμπάς)
+            if (trickCount === 1 && firstNorthCard === 'Q') {
+                if (isNSTrick) {
+                    // Εμπάς πέτυχε: Q κέρδισε.
+                    winnerMessage = "Η εμπάς πέτυχε!";
+                    // ΕΝΗΜΕΡΩΣΗ ΜΟΝΙΜΟΥ ΠΛΑΙΣΙΟΥ (Απλό κείμενο)
+                    handDescElement.textContent = "Η εμπάς πέτυχε!"; 
+                } else {
+                    // Εμπάς απέτυχε: Q έχασε από K
+                    winnerMessage = `Η εμπάς απέτυχε (Ο Ρήγας ήταν σε μη ευνοϊκή θέση). Η Δύση/Ανατολή κερδίζει τη λεβέ ${trickCount}.`;
+                    // ΕΝΗΜΕΡΩΣΗ ΜΟΝΙΜΟΥ ΠΛΑΙΣΙΟΥ (Απλό κείμενο)
+                    handDescElement.textContent = `Η εμπάς απέτυχε.`; 
+                }
+                showMessage(winnerMessage); // Εμφάνιση παροδικού μηνύματος
+            } else {
+                // Κανονικό μήνυμα νικητή (ή αν έπαιξε Άσο)
+                showMessage(winnerMessage);
+            }
+
+            // 3. ΕΠΑΝΑΦΟΡΑ/ΚΑΘΑΡΙΣΜΟΣ ΚΑΡΤΩΝ
+            playedCardsInTrick.forEach(card => {
+                card.removeEventListener('click', handleCardClick);
+                card.style.transition = 'opacity 0.5s ease, transform 0.5s ease';
+                card.style.opacity = '0'; 
+            });
+
+            // Ενέργειες μετά την καθυστέρηση
+            setTimeout(() => {
+                playedCardsInTrick.forEach(card => card.remove());
+                playedCardsInTrick = [];
+
+                if (isNSTrick) {
+                    nsTricks++;
+                }
+
+                // 4. ΕΛΕΓΧΟΣ ΤΕΛΟΥΣ ΠΑΙΧΝΙΔΙΟΥ
+                if (trickCount < totalTricks) {
+                    isTrickPlaying = true;
+                    
+                    // Ορίζεται ο νικητής ως ο παίκτης που θα ξεκινήσει την επόμενη λεβέ
+                    currentTurnIndex = players.indexOf(winner); 
+                    
+                    updateTurnIndicator();
+                    showMessage(`Έναρξη Λεβέ ${trickCount + 1}.`, 1000);
+
+                    // Έλεγχος αν ο Νέος παίκτης εκκίνησης είναι αυτόματος (W/E)
+                    const startingPlayer = players[currentTurnIndex % 4];
+                    if (startingPlayer === 'W' || startingPlayer === 'E') {
+                        turnIndicator.textContent = `Σειρά: ${getPlayerName(startingPlayer)} (Αυτόματη κίνηση)`;
+                        setTimeout(() => automaticPlay(startingPlayer), 500);
+                    }
+
+                } else {
+                    // ΤΕΛΙΚΟ ΜΗΝΥΜΑ
+                    isTrickPlaying = false;
+                    turnIndicator.textContent = "Τέλος Παιχνιδιού";
+                    let finalMessage = '';
+                    let finalHandDescription = ''; // Μεταβλητή για το μόνιμο πλαίσιο
+
+                    // Λογική Τελικών Μηνυμάτων
+                    if (firstNorthCard === 'Q' && nsTricks === 2) {
+                        finalMessage = "Συγχαρητήρια! Η εμπάς πέτυχε και ο εκτελεστής έκανε δύο λεβέ.";
+                        finalHandDescription = "Η εμπάς πέτυχε!"; // ΟΡΙΣΜΟΣ ΤΕΛΙΚΟΥ ΚΕΙΜΕΝΟΥ
+                    } else if (firstNorthCard === 'Q' && nsTricks === 1) {
+                        finalMessage = "Ο εκτελεστής δεν επιχείρησε εμπάς και έκανε μόνο μία λεβέ.";
+                        finalHandDescription = "Χωρίς την εμπάς δεν υπάρχει πιθανότητα για επιπλέον λεβέ."; // ΟΡΙΣΜΟΣ ΤΕΛΙΚΟΥ ΚΕΙΜΕΝΟΥ
+        
+                    } else if (firstNorthCard === 'A' && nsTricks === 1) {
+                        finalMessage = "Ο εκτελεστής έπαιξε Άσο (ασφάλεια) και έκανε μία λεβέ.";
+                        finalHandDescription = `Ολοκληρώθηκε: ${nsTricks} μπάζες.`;
+                    } else {
+                        // Κανονική σύνοψη αν δεν έγινε καμία εμπάς με Q 
+                        finalMessage = `Τέλος του Χεριού. Ο Εκτελεστής έκανε ${nsTricks} λεβέ.`;
+                        finalHandDescription = `Η εμπάς πέτυχε και ο εκτελεστής έκανε ${nsTricks} μπάζες.`;
+                    }
+                    
+                    showMessage(finalMessage, 6000); // Μεγαλύτερη διάρκεια για το τελικό μήνυμα
+                    
+                    // ΕΝΗΜΕΡΩΣΗ του μόνιμου πλαισίου με το τελικό αποτέλεσμα του χεριού.
+                    handDescElement.textContent = finalHandDescription;
+                }
+            }, 1000);
+        }
+
+        /**
+         * Αρχικοποιεί ή επανεκκινεί το παιχνίδι.
+         */
+        function initGame() {
+            // 1. Καθαρισμός προηγούμενων καρτών από το DOM
+            document.querySelectorAll('.card').forEach(card => card.remove());
+
+            // 2. Ρύθμιση Φύλλων (Όλα Σπαθιά)
+            
+            let availableRanks = ['J', '10', '9', '8', '7', '6', '5', '4'];
+            let w2Pool = ['9', '8', '7', '6', '5', '4']; 
+
+            const w2Rank = selectRandomAndRemove(w2Pool);
+            if (w2Rank) {
+                const w2IndexInAvailable = availableRanks.indexOf(w2Rank);
+                if (w2IndexInAvailable > -1) {
+                    availableRanks.splice(w2IndexInAvailable, 1);
+                }
+            }
+
+            const e1Rank = selectRandomAndRemove(availableRanks);
+            const e2Rank = selectRandomAndRemove(availableRanks);
+
+            // Σημαντικό: Η Δύση (W) κρατάει τον Ρήγα (K) στο index 0, και το χαμηλό φύλλο στο index 1.
+            // Η αυτόματη λογική της Δύσης παίζει πάντα το φύλλο με index 1 πρώτο, επιτρέποντας στην Q να περάσει.
+            hand = {
+                // S: 3S, 2S 
+                'S': [{ rank: '3', suit: 'S' }, { rank: '2', suit: 'S' }], 
+                // N: AS, QS
+                'N': [{ rank: 'A', suit: 'S' }, { rank: 'Q', suit: 'S' }], 
+                // W: KS (index 0), Low (index 1) 
+                'W': [{ rank: 'K', suit: 'S' }, { rank: w2Rank, suit: 'S' }], 
+                // E: Rnd1S, Rnd2S
+                'E': [{ rank: e1Rank, suit: 'S' }, { rank: e2Rank, suit: 'S' }]  
+            };
+            
+            console.log(`Διανομή Δύσης (W): Ρήγας (K, index 0) και ${w2Rank} (index 1)`);
+
+
+            // 3. Επαναφορά μεταβλητών παιχνιδιού
+            currentTurnIndex = 0; // Η πρώτη λεβέ ξεκινά από τον Νότο (S)
+            playedCardsInTrick = [];
+            trickCount = 0;
+            isTrickPlaying = true;
+            nsTricks = 0;
+            firstNorthCard = null;
+
+            // 4. Δημιουργία νέων καρτών (η συνάρτηση καλεί πλέον και τον υπολογισμό πλάτους)
+            createCards();
+            updateTurnIndicator();
+            showMessage('Ο Νότος (Εκτελεστής) παίζει πίκα από το χέρι του.');
+            
+            // 5. Επαναφορά αρχικού κειμένου πρόκλησης (με αλλαγή γραμμής)
+            handDescElement.textContent = "Βρίσκεστε στο χέρι σας.\nΜπορείτε να κάνετε δύο μπάζες στο χρώμα;";
+        }
+
+        // --- ΕΚΚΙΝΗΣΗ ---
+        window.onload = initGame;
+
+    </script>
+</body>
+</html>
